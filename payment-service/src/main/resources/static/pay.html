@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Train Ticket Payment</title>
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+  <style>
+    body { font-family: Arial, sans-serif; margin: 40px; }
+    input, button { padding: 8px; margin: 6px 0; }
+    button { cursor: pointer; }
+  </style>
+</head>
+
+<body>
+
+<h2>Train Ticket Payment</h2>
+
+<div id="loginSection">
+  <h3>Login to Continue Payment</h3>
+  <input id="username" placeholder="username"><br>
+  <input id="password" type="password" placeholder="password"><br>
+  <button onclick="login()">Login</button>
+</div>
+
+<div id="paymentSection" style="display:none;">
+  <p id="pnrText"></p>
+  <p id="amountText"></p>
+  <button onclick="payNow()">Pay Now</button>
+</div>
+
+<script>
+
+const params = new URLSearchParams(window.location.search);
+const pnr = params.get("pnr");
+
+localStorage.removeItem("jwt");
+
+let jwt = null;
+let amountToPay = 0;
+
+if (!pnr) {
+  alert("PNR missing in payment URL");
+}
+
+function login() {
+  fetch("http://localhost:8080/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: document.getElementById("username").value,
+      password: document.getElementById("password").value
+    })
+  })
+  .then(res => {
+    if (!res.ok) throw new Error("Login failed");
+    return res.json();
+  })
+  .then(data => {
+    jwt = data.token;
+    localStorage.setItem("jwt", jwt);
+    loadBooking();
+  })
+  .catch(() => alert("Invalid credentials"));
+}
+
+function loadBooking() {
+  fetch("http://localhost:8080/reservations/pnr/" + pnr, {
+    headers: { "Authorization": "Bearer " + jwt }
+  })
+  .then(res => {
+    if (res.status === 401) {
+      handleSessionExpired();
+      return;
+    }
+    return res.json();
+  })
+  .then(booking => {
+    if (!booking) return;
+
+    document.getElementById("loginSection").style.display = "none";
+    document.getElementById("paymentSection").style.display = "block";
+
+    document.getElementById("pnrText").innerText = "PNR: " + booking.pnr;
+
+    amountToPay = booking.seatsBooked * 550;
+    document.getElementById("amountText").innerText =
+      "Total Amount: ₹" + amountToPay;
+  })
+  .catch(() => handleSessionExpired());
+}
+
+function payNow() {
+  fetch("http://localhost:8080/payments/create-order", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + jwt
+    },
+    body: JSON.stringify({
+      pnr: pnr,
+      amount: amountToPay
+    })
+  })
+  .then(res => {
+    if (res.status === 401) {
+      handleSessionExpired();
+      return;
+    }
+    return res.json();
+  })
+  .then(data => {
+    if (!data) return;
+
+    const options = {
+      key: "rzp_test_SkZWhyZSkK4mXJ",
+      amount: data.amount * 100,
+      currency: "INR",
+      order_id: data.orderId,
+      name: "Train Booking",
+      description: "Ticket Payment",
+      handler: function () {
+        verifyPayment();
+      }
+    };
+
+    new Razorpay(options).open();
+  });
+}
+
+function verifyPayment() {
+  fetch("http://localhost:8080/payments/verify", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + jwt
+    },
+    body: JSON.stringify({ pnr })
+  })
+  .then(res => res.json())
+  .then(data => {
+    alert("✅ Payment confirmed for PNR: " + data.pnr);
+  })
+  .catch(() => alert("Payment verification failed"));
+}
+
+function handleSessionExpired() {
+  alert("Session expired or unauthorized. Please login again.");
+  localStorage.removeItem("jwt");
+  jwt = null;
+  document.getElementById("paymentSection").style.display = "none";
+  document.getElementById("loginSection").style.display = "block";
+}
+</script>
+
+</body>
+</html>
